@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v*'
+      - 'prot-*'
   workflow_dispatch:
 
 jobs:
