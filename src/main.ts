@@ -217,7 +217,15 @@ function renderActions() {
       <tbody>${rows}</tbody>
     </table>
     <p class="small muted" style="margin-top:10px;">Mock de túneles/servicios (lo que hoy hace Horus). En real: procesos administrados por core Rust con logs en streaming.</p>
-  </section>`;
+  </section>
+    <section class="panel" style="margin-top:16px;">
+      <div class="row" style="margin-bottom:10px;">
+              <h2 style="margin:0;">Consola (simulación backend)</h2>
+              <button class="btn" id="clear-logs">Limpiar</button>
+            </div>
+            <div class="console" id="console">${state.logs.map(escapeHtml).join('\n')}</div>
+          </section>
+`;
 }
 
 function render() {
@@ -266,13 +274,7 @@ function render() {
         ${state.page==='envs' ? renderEnvs() : ''}
         ${state.page==='aws' ? renderAws() : ''}
         ${state.page==='actions' ? renderActions() : ''}
-        <section class="panel" style="margin-top:16px;">
-          <div class="row" style="margin-bottom:10px;">
-            <h2 style="margin:0;">Consola (simulación backend)</h2>
-            <button class="btn" id="clear-logs">Limpiar</button>
-          </div>
-          <div class="console" id="console">${state.logs.map(escapeHtml).join('\n')}</div>
-        </section>
+        
       </main>
     </div>
   </div>`;
