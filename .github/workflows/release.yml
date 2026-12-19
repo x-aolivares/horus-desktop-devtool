@@ -75,6 +75,6 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: 'Horus Desktop ${{ github.ref_name }}'
           releaseBody: 'Instaladores generados automáticamente por GitHub Actions (frontend Horus empaquetado).'
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
