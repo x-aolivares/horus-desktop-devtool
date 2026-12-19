@@ -56,8 +56,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: app-v__VERSION__
-          releaseName: 'Odin Desktop v__VERSION__'
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Odin Desktop ${{ github.ref_name }}'
           releaseBody: 'Instaladores generados automáticamente por GitHub Actions.'
           releaseDraft: true
           prerelease: false
