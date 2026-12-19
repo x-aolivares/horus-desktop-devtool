@@ -11,9 +11,23 @@
   },
   "app": {
     "windows": [
-      { "title": "Odin Desktop", "width": 1280, "height": 800 }
+      {
+        "title": "Odin Desktop",
+        "width": 1280,
+        "height": 800
+      }
     ],
-    "security": { "csp": null }
+    "security": {
+      "csp": null
+    }
   },
-  "bundle": { "active": false, "targets": "all", "icon": [] }
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico"
+    ]
+  }
 }
