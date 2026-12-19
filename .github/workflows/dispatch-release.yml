@@ -1,0 +1,62 @@
+name: Dispatch Desktop Release
+
+on:
+  repository_dispatch:
+    types: [frontend_release, backend_release]
+  workflow_dispatch:
+    inputs:
+      source:
+        description: 'Source of release (manual/frontend/backend)'
+        required: false
+        default: manual
+
+permissions:
+  contents: write
+
+jobs:
+  bump-and-tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.REPO_TOKEN }}
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Bump version (0-9 rollover) and tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          CURRENT=$(node -p "require('./package.json').version")
+          IFS='.' read -r MA MI PA <<< "$CURRENT"
+          PA=$((PA+1))
+          if [ "$PA" -gt 9 ]; then PA=0; MI=$((MI+1)); fi
+          if [ "$MI" -gt 9 ]; then MI=0; MA=$((MA+1)); fi
+          NEXT="$MA.$MI.$PA"
+          echo "Bumping $CURRENT -> $NEXT"
+
+          node -e "
+          const fs=require('fs');
+          const v='$NEXT';
+          for (const f of ['src-tauri/tauri.conf.json','src-tauri/tauri.horus.conf.json']) {
+            const j=JSON.parse(fs.readFileSync(f,'utf8')); j.version=v; fs.writeFileSync(f, JSON.stringify(j,null,2)+'\n');
+          }
+          const p=JSON.parse(fs.readFileSync('package.json','utf8')); p.version=v; fs.writeFileSync('package.json', JSON.stringify(p,null,2)+'\n');
+          let c=fs.readFileSync('src-tauri/Cargo.toml','utf8');
+          c=c.replace(/version = \"[0-9]+\.[0-9]+\.[0-9]+\"/, 'version = \"'+v+'\"');
+          fs.writeFileSync('src-tauri/Cargo.toml', c);
+          "
+
+          SOURCE="${{ github.event.client_payload.source || github.event.inputs.source || 'manual' }}"
+          REF="${{ github.event.client_payload.ref || '' }}"
+          SHA="${{ github.event.client_payload.sha || '' }}"
+
+          git add package.json src-tauri/tauri.conf.json src-tauri/tauri.horus.conf.json src-tauri/Cargo.toml
+          git commit -m "chore(release): bump version ${NEXT} (${SOURCE})"
+          git tag -a "prod-${NEXT}" -m "Horus Desktop prod-${NEXT} (source: ${SOURCE} ${REF} ${SHA})"
+          git push origin HEAD:master
+          git push origin "prod-${NEXT}"
