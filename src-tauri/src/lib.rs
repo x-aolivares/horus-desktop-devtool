@@ -107,30 +107,26 @@ pub fn run() {
             let url = format!("http://127.0.0.1:{port}");
             let window = app.get_webview_window("main").expect("main window");
 
-            if !port_open(port) {
+            if port_open(port) {
+                let _ = window.eval(&format!("window.location.replace('{url}')"));
+            } else {
                 if let Some(child) = spawn_horus(port) {
                     if let Ok(mut guard) = app.state::<HorusBackend>().0.lock() {
                         *guard = Some(child);
                     }
                 }
-            }
-
-            let app_handle = app.handle().clone();
-            thread::spawn(move || {
-                if wait_for_port(port, Duration::from_secs(30)) {
-                    let _ = app_handle.get_webview_window("main").map(|w| {
-                        let _ = w.eval(&format!("window.location.replace('{url}')"));
-                    });
-                } else {
-                    let _ = app_handle.get_webview_window("main").map(|w| {
-                        let _ = w.eval(r#"document.body.innerHTML='<div style="font-family:Segoe UI,Arial,sans-serif;padding:32px;max-width:720px"><h2>No se pudo iniciar Horus</h2><p>La app desktop necesita Horus CLI/web instalado (backend local).</p><p>Instálalo con:</p><pre style="background:#f6f8fa;padding:12px;border:1px solid #d0d7de;border-radius:6px">bash &lt;(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/horus-desktop-devtool/master/install.sh) --cli</pre><p>Luego abre la app nuevamente.</p></div>';"#);
-                    });
-                }
-            });
-
-            // If backend is already up (e.g. dev), navigate immediately.
-            if port_open(port) {
-                let _ = window.eval(&format!("window.location.replace('{url}')"));
+                let app_handle = app.handle().clone();
+                thread::spawn(move || {
+                    if wait_for_port(port, Duration::from_secs(30)) {
+                        let _ = app_handle.get_webview_window("main").map(|w| {
+                            let _ = w.eval(&format!("window.location.replace('{url}')"));
+                        });
+                    } else {
+                        let _ = app_handle.get_webview_window("main").map(|w| {
+                            let _ = w.eval(r#"document.body.innerHTML='<div style="font-family:Segoe UI,Arial,sans-serif;padding:32px;max-width:720px"><h2>No se pudo iniciar Horus</h2><p>La app desktop necesita Horus CLI/web instalado (backend local).</p><p>Instálalo con:</p><pre style="background:#f6f8fa;padding:12px;border:1px solid #d0d7de;border-radius:6px">bash &lt;(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/horus-desktop-devtool/master/install.sh) --cli</pre><p>Luego abre la app nuevamente.</p></div>';"#);
+                        });
+                    }
+                });
             }
 
             Ok(())
