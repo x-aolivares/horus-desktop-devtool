@@ -7,7 +7,7 @@
     "beforeDevCommand": "npm run start --prefix ../horus-frontend",
     "devUrl": "http://localhost:4200",
     "beforeBuildCommand": "npm run build --prefix ../horus-frontend",
-    "frontendDist": "../horus-frontend/dist/frontend/browser"
+    "frontendDist": "../../horus-frontend/dist/frontend/browser"
   },
   "app": {
     "windows": [
