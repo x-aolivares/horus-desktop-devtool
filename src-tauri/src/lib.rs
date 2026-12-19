@@ -5,7 +5,6 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::Manager;
-use tauri_plugin_updater::UpdaterExt;
 
 struct HorusBackend(Mutex<Option<Child>>);
 
@@ -54,21 +53,6 @@ fn aws_login() -> String {
     "sso login started (mock)".into()
 }
 
-#[tauri::command]
-async fn install_app_update(app: tauri::AppHandle) -> Result<String, String> {
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
-        return Ok("no-update".into());
-    };
-    update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|e| e.to_string())?;
-    let _ = app.restart();
-    #[allow(unreachable_code)]
-    Ok("installed".into())
-}
-
 fn port_open(port: u16) -> bool {
     TcpStream::connect_timeout(
         &format!("127.0.0.1:{port}").parse().unwrap(),
@@ -113,20 +97,27 @@ fn wait_for_port(port: u16, timeout: Duration) -> bool {
     false
 }
 
-fn inject_update_banner(app: &tauri::AppHandle, version: &str) {
+fn inject_update_check(app: &tauri::AppHandle) {
+    let current = env!("CARGO_PKG_VERSION");
     let js = format!(
-        r#"(function(){{ 
-          if(document.getElementById('horus-update-banner')) return;
-          var b=document.createElement('div');
-          b.id='horus-update-banner';
-          b.style.cssText='position:fixed;right:16px;bottom:16px;z-index:99999;background:#1f2328;color:#fff;padding:12px 14px;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.2);font:13px/1.4 -apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif;max-width:320px';
-          b.innerHTML='<div style="font-weight:600;margin-bottom:6px">Actualización disponible</div><div style="margin-bottom:10px;color:#c9d1d9">Horus Desktop v{version} está lista.</div><div style="display:flex;gap:8px"><button id="horus-upd-now" style="background:#1f883d;color:#fff;border:0;border-radius:6px;padding:6px 10px;cursor:pointer;font:inherit">Actualizar</button><button id="horus-upd-later" style="background:transparent;color:#c9d1d9;border:1px solid #6e7681;border-radius:6px;padding:6px 10px;cursor:pointer;font:inherit">Después</button></div>';
-          document.body.appendChild(b);
-          document.getElementById('horus-upd-later').onclick=function(){{b.remove();}};
-          document.getElementById('horus-upd-now').onclick=function(){{
-            this.disabled=true; this.textContent='Actualizando...';
-            window.__TAURI__.core.invoke('install_app_update').catch(function(e){{ alert('No se pudo actualizar: '+e); b.remove(); }});
-          }};
+        r#"(function(){{
+          if(window.__horusUpdateChecked) return; window.__horusUpdateChecked=true;
+          var current='{current}';
+          fetch('https://api.github.com/repos/x-aolivares/horus-desktop-devtool/releases/latest',{{headers:{{'Accept':'application/vnd.github+json'}}}})
+            .then(function(r){{return r.ok?r.json():null}})
+            .then(function(rel){{
+              if(!rel||!rel.tag_name) return;
+              var latest=(rel.tag_name||'').replace(/^prod-/,'').replace(/^v/,'');
+              if(!latest || latest===current) return;
+              if(document.getElementById('horus-update-banner')) return;
+              var b=document.createElement('div');
+              b.id='horus-update-banner';
+              b.style.cssText='position:fixed;right:16px;bottom:16px;z-index:99999;background:#1f2328;color:#fff;padding:12px 14px;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.2);font:13px/1.4 -apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif;max-width:320px';
+              var url=(rel.html_url||'https://github.com/x-aolivares/horus-desktop-devtool/releases/latest');
+              b.innerHTML='<div style="font-weight:600;margin-bottom:6px">Actualización disponible</div><div style="margin-bottom:10px;color:#c9d1d9">Horus Desktop v'+latest+' está disponible (actual: v'+current+').</div><div style="display:flex;gap:8px"><a id="horus-upd-now" href="'+url+'" target="_blank" style="background:#1f883d;color:#fff;border:0;border-radius:6px;padding:6px 10px;cursor:pointer;font:inherit;text-decoration:none">Descargar</a><button id="horus-upd-later" style="background:transparent;color:#c9d1d9;border:1px solid #6e7681;border-radius:6px;padding:6px 10px;cursor:pointer;font:inherit">Después</button></div>';
+              document.body.appendChild(b);
+              document.getElementById('horus-upd-later').onclick=function(){{b.remove();}};
+            }}).catch(function(){{}});
         }})();"#
     );
     if let Some(w) = app.get_webview_window("main") {
@@ -134,25 +125,9 @@ fn inject_update_banner(app: &tauri::AppHandle, version: &str) {
     }
 }
 
-fn check_for_updates(app: tauri::AppHandle) {
-    tauri::async_runtime::spawn(async move {
-        let updater = match app.updater() {
-            Ok(u) => u,
-            Err(_) => return,
-        };
-        let update = match updater.check().await {
-            Ok(Some(u)) => u,
-            _ => return,
-        };
-        inject_update_banner(&app, &update.version);
-    });
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
         .manage(HorusBackend(Mutex::new(None)))
         .setup(|app| {
             let port: u16 = 8765;
@@ -173,8 +148,8 @@ pub fn run() {
                         if let Some(w) = app_handle.get_webview_window("main") {
                             let _ = w.eval(&format!("window.location.replace('{url}')"));
                         }
-                        thread::sleep(Duration::from_secs(3));
-                        check_for_updates(app_handle.clone());
+                        thread::sleep(Duration::from_secs(4));
+                        inject_update_check(&app_handle);
                     } else {
                         if let Some(w) = app_handle.get_webview_window("main") {
                             let _ = w.eval(r#"document.body.innerHTML='<div style="font-family:Segoe UI,Arial,sans-serif;padding:32px;max-width:720px"><h2>No se pudo iniciar Horus</h2><p>La app desktop necesita Horus CLI/web instalado (backend local).</p><p>Instálalo con:</p><pre style="background:#f6f8fa;padding:12px;border:1px solid #d0d7de;border-radius:6px">bash &lt;(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/horus-desktop-devtool/master/install.sh) --cli</pre><p>Luego abre la app nuevamente.</p></div>';"#);
@@ -184,9 +159,9 @@ pub fn run() {
             }
 
             let app_handle2 = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                std::thread::sleep(Duration::from_secs(4));
-                check_for_updates(app_handle2);
+            thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(5));
+                inject_update_check(&app_handle2);
             });
 
             Ok(())
@@ -200,7 +175,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![list_tools, switch_tool, aws_status, aws_login, install_app_update])
+        .invoke_handler(tauri::generate_handler![list_tools, switch_tool, aws_status, aws_login])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
