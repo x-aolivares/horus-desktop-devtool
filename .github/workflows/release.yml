@@ -3,8 +3,8 @@ name: Release Desktop
 on:
   push:
     tags:
+      - 'prod-*'
       - 'v*'
-      - 'prot-*'
   workflow_dispatch:
 
 jobs:
