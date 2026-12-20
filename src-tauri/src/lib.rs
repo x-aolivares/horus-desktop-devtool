@@ -1,5 +1,6 @@
 use serde::Serialize;
 use std::net::TcpStream;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::thread;
@@ -22,6 +23,28 @@ pub struct AwsStatus {
     pub profile: String,
     pub account: String,
     pub expires: String,
+}
+
+#[derive(Serialize)]
+pub struct DepStatus {
+    pub id: String,
+    pub name: String,
+    pub required: bool,
+    pub installed: bool,
+    pub detail: String,
+}
+
+#[derive(Serialize)]
+pub struct SetupStatus {
+    pub ready: bool,
+    pub deps: Vec<DepStatus>,
+}
+
+#[derive(Serialize)]
+pub struct InstallResult {
+    pub ok: bool,
+    pub code: i32,
+    pub output: String,
 }
 
 #[tauri::command]
@@ -51,6 +74,94 @@ fn aws_status() -> AwsStatus {
 #[tauri::command]
 fn aws_login() -> String {
     "sso login started (mock)".into()
+}
+
+fn home_dir() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn command_version(program: &str, args: &[&str]) -> Option<String> {
+    let mut cmd = Command::new(program);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let out = cmd.output().ok()?;
+    if !out.status.success() && out.stdout.is_empty() && out.stderr.is_empty() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+    if line.is_empty() { return Some("instalado".into()); }
+    Some(line.chars().take(80).collect())
+}
+
+fn dep_check(id: &str, name: &str, required: bool, program: &str, args: &[&str]) -> DepStatus {
+    match command_version(program, args) {
+        Some(v) => DepStatus { id: id.into(), name: name.into(), required, installed: true, detail: v },
+        None => DepStatus { id: id.into(), name: name.into(), required, installed: false, detail: "No encontrado".into() },
+    }
+}
+
+#[tauri::command]
+fn get_setup_status() -> SetupStatus {
+    let home = home_dir();
+    let odin_dir = home.join(".odin");
+    let odin_installed = odin_dir.is_dir();
+    let odin_detail = if odin_installed { format!("Encontrado en {}", odin_dir.display()) } else { "No encontrado (~/.odin)".into() };
+
+    let mut deps = Vec::new();
+    deps.push(DepStatus { id: "odin".into(), name: "Odin".into(), required: true, installed: odin_installed, detail: odin_detail });
+    deps.push(dep_check("python", "Python", true, "python", &["--version"]));
+    deps.push(dep_check("java", "Java", true, "java", &["-version"]));
+    deps.push(dep_check("node", "Node.js", true, "node", &["--version"]));
+    deps.push(dep_check("horus", "Horus (motor local)", true, "horus", &["--version"]));
+
+    let ready = deps.iter().filter(|d| d.required).all(|d| d.installed);
+    SetupStatus { ready, deps }
+}
+
+#[tauri::command]
+async fn run_cli_install() -> InstallResult {
+    let script = "https://raw.githubusercontent.com/x-aolivares/horus-desktop-devtool/master/install.sh";
+    let mut cmd = if cfg!(target_os = "windows") {
+        let mut c = Command::new("bash");
+        c.args(["-lc", &format!("curl -fsSL --ssl-no-revoke {script} | bash -s -- --cli")]);
+        c
+    } else {
+        let mut c = Command::new("bash");
+        c.args(["-lc", &format!("curl -fsSL {script} | bash -s -- --cli")]);
+        c
+    };
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    match cmd.output() {
+        Ok(out) => {
+            let mut text = String::from_utf8_lossy(&out.stdout).to_string();
+            text.push_str(&String::from_utf8_lossy(&out.stderr));
+            // keep tail to avoid huge payload
+            let tail: String = text.chars().rev().take(8000).collect::<String>().chars().rev().collect();
+            InstallResult { ok: out.status.success(), code: out.status.code().unwrap_or(-1), output: tail }
+        }
+        Err(e) => InstallResult { ok: false, code: -1, output: format!("No se pudo ejecutar instalador: {e}") },
+    }
+}
+
+fn register_desktop_consumer() {
+    let home = home_dir();
+    let dir = home.join(".odin").join("state").join("deps").join("repos");
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let _ = std::fs::write(dir.join("horus-desktop.path"), "horus-desktop-devtool\n");
+    }
 }
 
 fn port_open(port: u16) -> bool {
@@ -125,45 +236,50 @@ fn inject_update_check(app: &tauri::AppHandle) {
     }
 }
 
+#[tauri::command]
+async fn launch_horus(app: tauri::AppHandle) -> Result<String, String> {
+    let port: u16 = 8765;
+    let url = format!("http://127.0.0.1:{port}");
+
+    if port_open(port) {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.eval(&format!("window.location.replace('{url}')"));
+        }
+        let app2 = app.clone();
+        thread::spawn(move || { thread::sleep(Duration::from_secs(4)); inject_update_check(&app2); });
+        return Ok(url);
+    }
+
+    if let Some(child) = spawn_horus(port) {
+        if let Ok(mut guard) = app.state::<HorusBackend>().0.lock() {
+            *guard = Some(child);
+        }
+    }
+
+    let app_handle = app.clone();
+    let ok = tauri::async_runtime::spawn_blocking(move || wait_for_port(port, Duration::from_secs(45)))
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if ok {
+        if let Some(w) = app_handle.get_webview_window("main") {
+            let _ = w.eval(&format!("window.location.replace('{url}')"));
+        }
+        let app2 = app_handle.clone();
+        thread::spawn(move || { thread::sleep(Duration::from_secs(4)); inject_update_check(&app2); });
+        Ok(url)
+    } else {
+        Err("Horus no respondió en 127.0.0.1:8765. Verifica la instalación (horus web).".into())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(HorusBackend(Mutex::new(None)))
-        .setup(|app| {
-            let port: u16 = 8765;
-            let url = format!("http://127.0.0.1:{port}");
-            let window = app.get_webview_window("main").expect("main window");
-
-            if port_open(port) {
-                let _ = window.eval(&format!("window.location.replace('{url}')"));
-            } else {
-                if let Some(child) = spawn_horus(port) {
-                    if let Ok(mut guard) = app.state::<HorusBackend>().0.lock() {
-                        *guard = Some(child);
-                    }
-                }
-                let app_handle = app.handle().clone();
-                thread::spawn(move || {
-                    if wait_for_port(port, Duration::from_secs(30)) {
-                        if let Some(w) = app_handle.get_webview_window("main") {
-                            let _ = w.eval(&format!("window.location.replace('{url}')"));
-                        }
-                        thread::sleep(Duration::from_secs(4));
-                        inject_update_check(&app_handle);
-                    } else {
-                        if let Some(w) = app_handle.get_webview_window("main") {
-                            let _ = w.eval(r#"document.body.innerHTML='<div style="font-family:Segoe UI,Arial,sans-serif;padding:32px;max-width:720px"><h2>No se pudo iniciar Horus</h2><p>La app desktop necesita Horus CLI/web instalado (backend local).</p><p>Instálalo con:</p><pre style="background:#f6f8fa;padding:12px;border:1px solid #d0d7de;border-radius:6px">bash &lt;(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/horus-desktop-devtool/master/install.sh) --cli</pre><p>Luego abre la app nuevamente.</p></div>';"#);
-                        }
-                    }
-                });
-            }
-
-            let app_handle2 = app.handle().clone();
-            thread::spawn(move || {
-                std::thread::sleep(Duration::from_secs(5));
-                inject_update_check(&app_handle2);
-            });
-
+        .setup(|_app| {
+            register_desktop_consumer();
+            // Wizard (frontend local) decide cuándo lanzar Horus.
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -175,7 +291,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![list_tools, switch_tool, aws_status, aws_login])
+        .invoke_handler(tauri::generate_handler![list_tools, switch_tool, aws_status, aws_login, get_setup_status, run_cli_install, launch_horus])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
