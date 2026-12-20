@@ -2,7 +2,7 @@ import './style.css';
 
 type DepStatus = { id: string; name: string; required: boolean; installed: boolean; detail: string };
 type SetupStatus = { ready: boolean; deps: DepStatus[] };
-type InstallResult = { ok: boolean; code: number; output: string };
+type InstallState = { running: boolean; ok: boolean | null; code: number; log: string };
 
 const invoke = (window as any).__TAURI__?.core?.invoke as (<T>(cmd: string, args?: any) => Promise<T>) | undefined;
 
@@ -54,6 +54,9 @@ function render(status: SetupStatus | null, installing: boolean, log: string) {
   document.getElementById('btn-refresh')?.addEventListener('click', () => void load());
   document.getElementById('btn-install')?.addEventListener('click', () => void install());
   document.getElementById('btn-continue')?.addEventListener('click', () => void launch());
+
+  const pre = app.querySelector('.log pre') as HTMLElement | null;
+  if (pre) pre.scrollTop = pre.scrollHeight;
 }
 
 let currentStatus: SetupStatus | null = null;
@@ -76,17 +79,34 @@ async function load() {
   }
 }
 
+async function pollInstall() {
+  if (!invoke) return;
+  try {
+    const st = await invoke<InstallState>('get_install_log');
+    currentLog = st.log || currentLog;
+    installing = !!st.running;
+    render(currentStatus, installing, currentLog);
+    if (st.running) {
+      setTimeout(() => void pollInstall(), 1000);
+    } else {
+      await load();
+    }
+  } catch (e) {
+    installing = false;
+    currentLog += `\nError leyendo progreso: ${e}`;
+    render(currentStatus, installing, currentLog);
+  }
+}
+
 async function install() {
   if (!invoke || installing) return;
   installing = true;
   (window as any).__horusManualHold = true;
-  currentLog = 'Ejecutando instalador (esto puede tardar varios minutos)...\n';
+  currentLog = 'Iniciando instalador...\n';
   render(currentStatus, installing, currentLog);
   try {
-    const res = await invoke<InstallResult>('run_cli_install');
-    currentLog = (res.ok ? 'Instalación finalizada.\n\n' : `Instalación terminó con errores (code ${res.code}).\n\n`) + (res.output || '');
-    installing = false;
-    await load();
+    await invoke<InstallState>('run_cli_install');
+    setTimeout(() => void pollInstall(), 800);
   } catch (e) {
     currentLog += `\nError: ${e}`;
     installing = false;

@@ -19,6 +19,22 @@ use tauri_plugin_updater::UpdaterExt;
 
 struct HorusBackend(Mutex<Option<Child>>);
 
+#[derive(Clone, Serialize, Default)]
+pub struct InstallState {
+    pub running: bool,
+    pub ok: Option<bool>,
+    pub code: i32,
+    pub log: String,
+}
+
+struct InstallJob(Mutex<InstallState>);
+
+fn update_install_state(app: &tauri::AppHandle, f: impl FnOnce(&mut InstallState)) {
+    if let Ok(mut g) = app.state::<InstallJob>().0.lock() {
+        f(&mut g);
+    }
+}
+
 
 #[derive(Serialize)]
 
@@ -279,78 +295,6 @@ fn get_setup_status() -> SetupStatus {
 
 }
 
-#[tauri::command]
-async fn run_cli_install() -> InstallResult {
-    // Repos pueden ser privados: no depender de raw.githubusercontent.com.
-    // Clonar backend y ejecutar su install.sh (el install.sh ya resuelve frontend).
-    let script = r#"
-set -e
-tmp="$(mktemp -d 2>/dev/null || mktemp -d -t horus-install)"
-cleanup(){ rm -rf "$tmp" 2>/dev/null || true; }
-trap cleanup EXIT
-REPO=""
-if git clone --depth 1 git@github.com:x-aolivares/horus-backend-devtool.git "$tmp/backend" >/dev/null 2>&1; then
-  REPO="$tmp/backend"
-elif git clone --depth 1 https://github.com/x-aolivares/horus-backend-devtool.git "$tmp/backend" >/dev/null 2>&1; then
-  REPO="$tmp/backend"
-else
-  echo "[horus-desktop] No se pudo clonar horus-backend-devtool (repo privado o sin acceso)." >&2
-  exit 1
-fi
-bash "$REPO/install.sh"
-"#;
-    let mut cmd = Command::new("bash");
-    cmd.args(["-lc", script]);
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-
-    #[cfg(target_os = "windows")]
-
-    {
-
-        use std::os::windows::process::CommandExt;
-
-        cmd.creation_flags(0x08000000);
-
-    }
-
-    match cmd.output() {
-
-        Ok(out) => {
-
-            let mut text = String::from_utf8_lossy(&out.stdout).to_string();
-
-            text.push_str(&String::from_utf8_lossy(&out.stderr));
-
-            // keep tail to avoid huge payload
-
-            let tail: String = text.chars().rev().take(8000).collect::<String>().chars().rev().collect();
-
-            InstallResult { ok: out.status.success(), code: out.status.code().unwrap_or(-1), output: tail }
-
-        }
-
-        Err(e) => InstallResult { ok: false, code: -1, output: format!("No se pudo ejecutar instalador: {e}") },
-
-    }
-
-}
-
-
-fn register_desktop_consumer() {
-
-    let home = home_dir();
-
-    let dir = home.join(".odin").join("state").join("deps").join("repos");
-
-    if std::fs::create_dir_all(&dir).is_ok() {
-
-        let _ = std::fs::write(dir.join("horus-desktop.path"), "horus-desktop-devtool\n");
-
-    }
-
-}
-
-
 fn port_open(port: u16) -> bool {
 
     TcpStream::connect_timeout(
@@ -364,7 +308,6 @@ fn port_open(port: u16) -> bool {
     .is_ok()
 
 }
-
 
 fn spawn_horus(port: u16) -> Option<Child> {
 
@@ -413,7 +356,6 @@ fn spawn_horus(port: u16) -> Option<Child> {
 
 }
 
-
 fn wait_for_port(port: u16, timeout: Duration) -> bool {
 
     let start = Instant::now();
@@ -433,7 +375,6 @@ fn wait_for_port(port: u16, timeout: Duration) -> bool {
     false
 
 }
-
 
 fn inject_update_check(app: &tauri::AppHandle) {
 
@@ -501,6 +442,127 @@ fn inject_update_check(app: &tauri::AppHandle) {
 
 }
 
+
+fn register_desktop_consumer() {
+
+    let home = home_dir();
+
+    let dir = home.join(".odin").join("state").join("deps").join("repos");
+
+    if std::fs::create_dir_all(&dir).is_ok() {
+
+        let _ = std::fs::write(dir.join("horus-desktop.path"), "horus-desktop-devtool\n");
+
+    }
+
+}
+
+
+#[tauri::command]
+fn get_install_log(state: tauri::State<'_, InstallJob>) -> InstallState {
+    state.0.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+#[tauri::command]
+async fn run_cli_install(app: tauri::AppHandle) -> Result<InstallState, String> {
+    {
+        let st = app.state::<InstallJob>();
+        let mut g = st.0.lock().map_err(|e| e.to_string())?;
+        if g.running {
+            return Ok(g.clone());
+        }
+        *g = InstallState { running: true, ok: None, code: 0, log: "Iniciando instalador...\n".into() };
+    }
+
+    let script = r#"
+set -e
+tmp="$(mktemp -d 2>/dev/null || mktemp -d -t horus-install)"
+cleanup(){ rm -rf "$tmp" 2>/dev/null || true; }
+trap cleanup EXIT
+REPO=""
+if git clone --depth 1 git@github.com:x-aolivares/horus-backend-devtool.git "$tmp/backend" >/dev/null 2>&1; then
+  REPO="$tmp/backend"
+elif git clone --depth 1 https://github.com/x-aolivares/horus-backend-devtool.git "$tmp/backend" >/dev/null 2>&1; then
+  REPO="$tmp/backend"
+else
+  echo "[horus-desktop] No se pudo clonar horus-backend-devtool (repo privado o sin acceso)." >&2
+  exit 1
+fi
+bash "$REPO/install.sh"
+"#.to_string();
+
+    let app2 = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut cmd = Command::new("bash");
+        cmd.args(["-lc", &script]);
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let st = app2.state::<InstallJob>();
+                if let Ok(mut g) = st.0.lock() {
+                    g.running = false; g.ok = Some(false); g.code = -1;
+                    g.log.push_str(&format!("No se pudo ejecutar instalador: {e}\n"));
+                }
+                return;
+            }
+        };
+
+        use std::io::Read;
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        if let Some(out) = child.stdout.take() {
+            let tx2 = tx.clone();
+            std::thread::spawn(move || {
+                let mut r = out; let mut buf = [0u8; 1024];
+                loop { match r.read(&mut buf) { Ok(0) | Err(_) => break, Ok(n) => { let _ = tx2.send(String::from_utf8_lossy(&buf[..n]).to_string()); } } }
+            });
+        }
+        if let Some(err) = child.stderr.take() {
+            let tx2 = tx.clone();
+            std::thread::spawn(move || {
+                let mut r = err; let mut buf = [0u8; 1024];
+                loop { match r.read(&mut buf) { Ok(0) | Err(_) => break, Ok(n) => { let _ = tx2.send(String::from_utf8_lossy(&buf[..n]).to_string()); } } }
+            });
+        }
+        drop(tx);
+
+        while let Ok(chunk) = rx.recv() {
+            update_install_state(&app2, |g| {
+                g.log.push_str(&chunk);
+                if g.log.len() > 20000 {
+                    let cut = g.log.len().saturating_sub(15000);
+                    g.log = g.log[cut..].to_string();
+                }
+            });
+        }
+
+        let status = child.wait();
+        let (ok, code) = match status {
+            Ok(s) => (s.success(), s.code().unwrap_or(-1)),
+            Err(_) => (false, -1),
+        };
+        update_install_state(&app2, |g| {
+            g.running = false;
+            g.ok = Some(ok);
+            g.code = code;
+            if ok { g.log.push_str("
+[horus-desktop] Instalacion completada.
+"); }
+            else { g.log.push_str(&format!("
+[horus-desktop] Instalacion termino con errores (code {code}).
+")); }
+        });
+    });
+
+    let g = app.state::<InstallJob>().0.lock().map_err(|e| e.to_string())?.clone();
+    Ok(g)
+}
 
 #[tauri::command]
 
@@ -582,6 +644,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
 
         .manage(HorusBackend(Mutex::new(None)))
+        .manage(InstallJob(Mutex::new(InstallState::default())))
 
         .setup(|_app| {
 
@@ -611,7 +674,7 @@ pub fn run() {
 
         })
 
-        .invoke_handler(tauri::generate_handler![list_tools, switch_tool, aws_status, aws_login, get_setup_status, run_cli_install, launch_horus, install_app_update])
+        .invoke_handler(tauri::generate_handler![list_tools, switch_tool, aws_status, aws_login, get_setup_status, run_cli_install, get_install_log, launch_horus, install_app_update])
 
         .run(tauri::generate_context!())
 
