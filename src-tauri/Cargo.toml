@@ -1,6 +1,6 @@
 [package]
 name = "odin-desktop-mvp"
-version = "0.2.4"
+version = "0.2.5"
 description = "Odin Desktop MVP (Tauri + Rust)"
 authors = ["x-aolivares"]
 edition = "2021"
