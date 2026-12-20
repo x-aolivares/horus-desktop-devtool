@@ -61,7 +61,7 @@ Delega al instalador de `horus-devtool` y deja el entorno igual que antes:
 Usa el desinstalador de `horus-devtool` (mismo flujo de siempre):
 
 ```bash
-bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/horus-devtool/master/uninstall.sh)
+bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/horus-backend-devtool/master/uninstall.sh)
 ```
 
 ### App de escritorio

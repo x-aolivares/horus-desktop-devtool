@@ -57,7 +57,7 @@ esac
 
 install_cli() {
   info "Instalando Horus CLI/web (modo compatible, igual que antes)..."
-  local url="${HORUS_CLI_INSTALL_URL:-https://raw.githubusercontent.com/x-aolivares/horus-devtool/master/install.sh}"
+  local url="${HORUS_CLI_INSTALL_URL:-https://raw.githubusercontent.com/x-aolivares/horus-backend-devtool/master/install.sh}"
   info "Delegando a: $url"
   bash <(curl -fsSL --ssl-no-revoke "$url")
 }
