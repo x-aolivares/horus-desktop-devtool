@@ -37,12 +37,6 @@ jobs:
         with:
           path: desktop
 
-      - uses: actions/checkout@v4
-        with:
-          repository: x-aolivares/horus-frontend-devtool
-          token: ${{ secrets.REPO_TOKEN }}
-          path: horus-frontend
-
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
@@ -59,10 +53,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
 
-      - name: Install frontend dependencies (Horus)
-        working-directory: horus-frontend
-        run: npm ci
-
       - name: Install desktop dependencies
         run: npm ci
 
@@ -74,7 +64,7 @@ jobs:
           projectPath: desktop
           tagName: ${{ github.ref_name }}
           releaseName: 'Horus Desktop ${{ github.ref_name }}'
-          releaseBody: 'Instaladores generados automáticamente por GitHub Actions (frontend Horus empaquetado).'
+          releaseBody: 'Instaladores generados automáticamente por GitHub Actions.'
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

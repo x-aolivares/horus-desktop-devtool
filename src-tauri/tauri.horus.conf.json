@@ -1,13 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Horus Desktop",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "identifier": "com.horus.desktop",
   "build": {
-    "beforeDevCommand": "npm run start --prefix ../horus-frontend",
-    "devUrl": "http://localhost:4200",
-    "beforeBuildCommand": "npm run build --prefix ../horus-frontend",
-    "frontendDist": "../../horus-frontend/dist/browser"
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
   },
   "app": {
     "windows": [
