@@ -17,9 +17,7 @@ use tauri::Manager;
 use tauri_plugin_updater::UpdaterExt;
 
 
-
 struct HorusBackend(Mutex<Option<Child>>);
-
 
 
 #[derive(Serialize)]
@@ -37,7 +35,6 @@ pub struct Tool {
 }
 
 
-
 #[derive(Serialize)]
 
 pub struct AwsStatus {
@@ -51,7 +48,6 @@ pub struct AwsStatus {
     pub expires: String,
 
 }
-
 
 
 #[derive(Serialize)]
@@ -71,7 +67,6 @@ pub struct DepStatus {
 }
 
 
-
 #[derive(Serialize)]
 
 pub struct SetupStatus {
@@ -81,7 +76,6 @@ pub struct SetupStatus {
     pub deps: Vec<DepStatus>,
 
 }
-
 
 
 #[derive(Serialize)]
@@ -95,7 +89,6 @@ pub struct InstallResult {
     pub output: String,
 
 }
-
 
 
 #[tauri::command]
@@ -115,7 +108,6 @@ fn list_tools() -> Vec<Tool> {
 }
 
 
-
 #[tauri::command]
 
 fn switch_tool(id: String, version: String) -> String {
@@ -123,7 +115,6 @@ fn switch_tool(id: String, version: String) -> String {
     format!("switched {id} -> {version} (mock)")
 
 }
-
 
 
 #[tauri::command]
@@ -145,7 +136,6 @@ fn aws_status() -> AwsStatus {
 }
 
 
-
 #[tauri::command]
 
 fn aws_login() -> String {
@@ -153,7 +143,6 @@ fn aws_login() -> String {
     "sso login started (mock)".into()
 
 }
-
 
 
 #[tauri::command]
@@ -197,7 +186,6 @@ async fn install_app_update(app: tauri::AppHandle) -> Result<String, String> {
 }
 
 
-
 fn home_dir() -> PathBuf {
 
     std::env::var_os("USERPROFILE")
@@ -209,7 +197,6 @@ fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 
 }
-
 
 
 fn command_version(program: &str, args: &[&str]) -> Option<String> {
@@ -247,7 +234,6 @@ fn command_version(program: &str, args: &[&str]) -> Option<String> {
 }
 
 
-
 fn dep_check(id: &str, name: &str, required: bool, program: &str, args: &[&str]) -> DepStatus {
 
     match command_version(program, args) {
@@ -259,7 +245,6 @@ fn dep_check(id: &str, name: &str, required: bool, program: &str, args: &[&str])
     }
 
 }
-
 
 
 #[tauri::command]
@@ -275,7 +260,6 @@ fn get_setup_status() -> SetupStatus {
     let odin_detail = if odin_installed { format!("Encontrado en {}", odin_dir.display()) } else { "No encontrado (~/.odin)".into() };
 
 
-
     let mut deps = Vec::new();
 
     deps.push(DepStatus { id: "odin".into(), name: "Odin".into(), required: true, installed: odin_installed, detail: odin_detail });
@@ -289,39 +273,34 @@ fn get_setup_status() -> SetupStatus {
     deps.push(dep_check("horus", "Horus (motor local)", true, "horus", &["--version"]));
 
 
-
     let ready = deps.iter().filter(|d| d.required).all(|d| d.installed);
 
     SetupStatus { ready, deps }
 
 }
 
-
-
 #[tauri::command]
-
 async fn run_cli_install() -> InstallResult {
-
-    let script = "https://raw.githubusercontent.com/x-aolivares/horus-desktop-devtool/master/install.sh";
-
-    let mut cmd = if cfg!(target_os = "windows") {
-
-        let mut c = Command::new("bash");
-
-        c.args(["-lc", &format!("curl -fsSL --ssl-no-revoke {script} | bash -s -- --cli")]);
-
-        c
-
-    } else {
-
-        let mut c = Command::new("bash");
-
-        c.args(["-lc", &format!("curl -fsSL {script} | bash -s -- --cli")]);
-
-        c
-
-    };
-
+    // Repos pueden ser privados: no depender de raw.githubusercontent.com.
+    // Clonar backend y ejecutar su install.sh (el install.sh ya resuelve frontend).
+    let script = r#"
+set -e
+tmp="$(mktemp -d 2>/dev/null || mktemp -d -t horus-install)"
+cleanup(){ rm -rf "$tmp" 2>/dev/null || true; }
+trap cleanup EXIT
+REPO=""
+if git clone --depth 1 git@github.com:x-aolivares/horus-backend-devtool.git "$tmp/backend" >/dev/null 2>&1; then
+  REPO="$tmp/backend"
+elif git clone --depth 1 https://github.com/x-aolivares/horus-backend-devtool.git "$tmp/backend" >/dev/null 2>&1; then
+  REPO="$tmp/backend"
+else
+  echo "[horus-desktop] No se pudo clonar horus-backend-devtool (repo privado o sin acceso)." >&2
+  exit 1
+fi
+bash "$REPO/install.sh"
+"#;
+    let mut cmd = Command::new("bash");
+    cmd.args(["-lc", script]);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
 
     #[cfg(target_os = "windows")]
@@ -357,7 +336,6 @@ async fn run_cli_install() -> InstallResult {
 }
 
 
-
 fn register_desktop_consumer() {
 
     let home = home_dir();
@@ -373,7 +351,6 @@ fn register_desktop_consumer() {
 }
 
 
-
 fn port_open(port: u16) -> bool {
 
     TcpStream::connect_timeout(
@@ -387,7 +364,6 @@ fn port_open(port: u16) -> bool {
     .is_ok()
 
 }
-
 
 
 fn spawn_horus(port: u16) -> Option<Child> {
@@ -427,7 +403,6 @@ fn spawn_horus(port: u16) -> Option<Child> {
     }
 
 
-
     match cmd.spawn() {
 
         Ok(child) => Some(child),
@@ -437,7 +412,6 @@ fn spawn_horus(port: u16) -> Option<Child> {
     }
 
 }
-
 
 
 fn wait_for_port(port: u16, timeout: Duration) -> bool {
@@ -459,7 +433,6 @@ fn wait_for_port(port: u16, timeout: Duration) -> bool {
     false
 
 }
-
 
 
 fn inject_update_check(app: &tauri::AppHandle) {
@@ -529,7 +502,6 @@ fn inject_update_check(app: &tauri::AppHandle) {
 }
 
 
-
 #[tauri::command]
 
 async fn launch_horus(app: tauri::AppHandle) -> Result<String, String> {
@@ -537,7 +509,6 @@ async fn launch_horus(app: tauri::AppHandle) -> Result<String, String> {
     let port: u16 = 8765;
 
     let url = format!("http://127.0.0.1:{port}");
-
 
 
     if port_open(port) {
@@ -557,7 +528,6 @@ async fn launch_horus(app: tauri::AppHandle) -> Result<String, String> {
     }
 
 
-
     if let Some(child) = spawn_horus(port) {
 
         if let Ok(mut guard) = app.state::<HorusBackend>().0.lock() {
@@ -569,7 +539,6 @@ async fn launch_horus(app: tauri::AppHandle) -> Result<String, String> {
     }
 
 
-
     let app_handle = app.clone();
 
     let ok = tauri::async_runtime::spawn_blocking(move || wait_for_port(port, Duration::from_secs(45)))
@@ -577,7 +546,6 @@ async fn launch_horus(app: tauri::AppHandle) -> Result<String, String> {
         .await
 
         .map_err(|e| e.to_string())?;
-
 
 
     if ok {
@@ -601,7 +569,6 @@ async fn launch_horus(app: tauri::AppHandle) -> Result<String, String> {
     }
 
 }
-
 
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
